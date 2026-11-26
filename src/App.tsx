@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Header, type PlatformTab } from './components/Header';
 import { OfficeSpace } from './components/OfficeSpace';
 import { LeadHunter } from './components/LeadHunter';
@@ -9,10 +9,28 @@ import { SalesPipeline } from './components/SalesPipeline';
 import { HarnessStudioModal } from './components/HarnessStudioModal';
 import { AddAgentModal } from './components/AddAgentModal';
 import { CHARACTERS, type CartoonCharacter } from './data/characters';
-import { INITIAL_LEADS, type Lead } from './services/leadScraper';
-import { runWebsiteAudit, type WebsiteAuditReport } from './services/websiteAuditor';
+import type { Lead } from './services/leadScraper';
+import { addToPipeline } from './services/leadStore';
+import { useAutoHunter } from './services/autoHunter';
+import { getSavedLiveAudit, type WebsiteAuditReport } from './services/websiteAuditor';
 import type { GeneratedOutreach } from './services/outreachGenerator';
 import { ShieldCheck, Heart, Laptop } from 'lucide-react';
+
+function alertError(action: string, e: unknown) {
+  console.error(e);
+  alert(`Could not ${action}: ${(e as Error)?.message || e}`);
+}
+
+function PickLeadNotice({ onGo }: { onGo: () => void }) {
+  return (
+    <div className="cartoon-card p-8 bg-white text-center space-y-3">
+      <div className="text-4xl">🎯</div>
+      <h2 className="font-heading text-2xl font-extrabold text-slate-900">Pick a lead first</h2>
+      <p className="text-sm text-slate-600">Choose a business in Lead Hunter (Email button) or the CRM, then come back here.</p>
+      <button onClick={onGo} className="cartoon-button-primary px-4 py-2 text-sm">Go to Lead Hunter</button>
+    </div>
+  );
+}
 
 export function App() {
   const [activeTab, setActiveTab] = useState<PlatformTab>('floor');
@@ -24,21 +42,10 @@ export function App() {
   const [charactersList, setCharactersList] = useState<CartoonCharacter[]>(CHARACTERS);
   const [newlyAddedAgent, setNewlyAddedAgent] = useState<{ character: CartoonCharacter; aiEngine?: any } | null>(null);
 
-  // Active state objects across modules
-  const [pipelineLeads, setPipelineLeads] = useState<Lead[]>(() => {
-    try {
-      const saved = localStorage.getItem('ai_agency_crm_leads');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch (e) {}
-    return INITIAL_LEADS;
-  });
-  const [selectedLead, setSelectedLead] = useState<Lead | undefined>(INITIAL_LEADS[0]);
-  const [selectedAudit, setSelectedAudit] = useState<WebsiteAuditReport | undefined>(() =>
-    runWebsiteAudit(INITIAL_LEADS[0].website, INITIAL_LEADS[0].companyName)
-  );
+  // Leads live in the shared server store (services/leadStore). App only
+  // tracks which lead/audit the user is currently working on.
+  const [selectedLead, setSelectedLead] = useState<Lead | undefined>();
+  const [selectedAudit, setSelectedAudit] = useState<WebsiteAuditReport | undefined>();
   const [activeOutreach, setActiveOutreach] = useState<GeneratedOutreach | undefined>();
 
   const handleAddCharacter = (newChar: CartoonCharacter, initialEngine?: any) => {
@@ -48,27 +55,20 @@ export function App() {
 
   const handleAuditLead = (lead: Lead) => {
     setSelectedLead(lead);
-    const audit = runWebsiteAudit(lead.website, lead.companyName);
-    setSelectedAudit(audit);
+    // AuditStudio runs a real audit for this lead's site.
+    setSelectedAudit(getSavedLiveAudit(lead.website));
     setActiveTab('audit');
   };
 
   const handleGenerateOutreach = (lead: Lead) => {
     setSelectedLead(lead);
-    const audit = runWebsiteAudit(lead.website, lead.companyName);
-    setSelectedAudit(audit);
+    // Only use real audit data in outreach; without one, copy avoids quoting numbers.
+    setSelectedAudit(getSavedLiveAudit(lead.website));
     setActiveTab('outreach');
   };
 
   const handleAddToPipeline = (lead: Lead) => {
-    setPipelineLeads((prev) => {
-      if (prev.some((l) => l.id === lead.id)) return prev;
-      const updated = [lead, ...prev];
-      try {
-        localStorage.setItem('ai_agency_crm_leads', JSON.stringify(updated));
-      } catch (e) {}
-      return updated;
-    });
+    addToPipeline(lead).catch((e) => alertError('add the lead to the CRM', e));
   };
 
   const handleOutreachWithAudit = (lead?: Lead, audit?: WebsiteAuditReport) => {
@@ -85,13 +85,21 @@ export function App() {
   };
 
   const handleMoveToCRM = (lead: Lead, stage: 'demo_scheduled' | 'closed_won') => {
-    setPipelineLeads((prev) =>
-      prev.map((l) => (l.id === lead.id ? { ...l, status: stage } : l))
-    );
+    addToPipeline(lead, { status: stage }).catch((e) => alertError('update the lead stage', e));
     setActiveTab('crm');
   };
 
-  const [isAutoHunting, setIsAutoHunting] = useState<boolean>(true);
+  // Lead Hunter filters live here so background auto-hunting uses them on any tab.
+  const [huntNiche, setHuntNiche] = useState<string>('All');
+  const [huntLocation, setHuntLocation] = useState<string>(''); // empty = worldwide
+  // Off by default: with a shared store, every open browser would keep adding leads.
+  const [isAutoHunting, setIsAutoHunting] = useState<boolean>(() => localStorage.getItem('ai_auto_hunt') === 'on');
+  const toggleAutoHunting = (val: boolean) => {
+    setIsAutoHunting(val);
+    localStorage.setItem('ai_auto_hunt', val ? 'on' : 'off');
+  };
+  const [lastAutoFound, setLastAutoFound] = useState<Lead | undefined>();
+  useAutoHunter(isAutoHunting, huntNiche, huntLocation, useCallback((lead: Lead) => setLastAutoFound(lead), []));
 
   return (
     <div className="min-h-screen bg-grid-dots bg-[#f6f8fd] text-slate-900 flex flex-col font-['Outfit',sans-serif]">
@@ -116,7 +124,7 @@ export function App() {
             onOpenAddAgent={() => setIsAddModalOpen(true)}
             newlyAddedEmployee={newlyAddedAgent}
             isAutoHunting={isAutoHunting}
-            onToggleAutoHunting={(val) => setIsAutoHunting(val)}
+            onToggleAutoHunting={toggleAutoHunting}
           />
         )}
 
@@ -126,8 +134,13 @@ export function App() {
             onAuditLead={handleAuditLead}
             onGenerateOutreach={handleGenerateOutreach}
             onAddToPipeline={handleAddToPipeline}
+            niche={huntNiche}
+            onNicheChange={setHuntNiche}
+            location={huntLocation}
+            onLocationChange={setHuntLocation}
+            lastAutoFound={lastAutoFound}
             isAutoHunting={isAutoHunting}
-            onToggleAutoHunting={(val) => setIsAutoHunting(val)}
+            onToggleAutoHunting={toggleAutoHunting}
           />
         )}
 
@@ -144,7 +157,11 @@ export function App() {
         )}
 
         {/* Module 3: AI Personalized Outreach & Copywriter */}
-        {activeTab === 'outreach' && (
+        {(activeTab === 'outreach' || activeTab === 'sequencer') && !selectedLead && (
+          <PickLeadNotice onGo={() => setActiveTab('lead-hunter')} />
+        )}
+
+        {activeTab === 'outreach' && selectedLead && (
           <OutreachStudio
             selectedLead={selectedLead}
             selectedAudit={selectedAudit}
@@ -153,7 +170,7 @@ export function App() {
         )}
 
         {/* Module 4: Automated Drip Sequencer */}
-        {activeTab === 'sequencer' && (
+        {activeTab === 'sequencer' && selectedLead && (
           <FollowUpSequencer
             activeLead={selectedLead}
             activeOutreach={activeOutreach}
@@ -164,8 +181,6 @@ export function App() {
         {/* Module 5: Sales CRM Pipeline & Analytics */}
         {activeTab === 'crm' && (
           <SalesPipeline
-            pipelineLeads={pipelineLeads}
-            onUpdateLeads={(updated) => setPipelineLeads(updated)}
             onSelectLead={(lead) => {
               setSelectedLead(lead);
               handleAuditLead(lead);

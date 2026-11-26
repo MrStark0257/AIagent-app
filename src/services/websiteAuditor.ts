@@ -23,112 +23,66 @@ export interface WebsiteAuditReport {
   aiExecutiveSummary: string;
   auditTimestamp: string;
   isLiveRealTime?: boolean;
+  /** 'live' = measured by /api/audit; 'sample' = placeholder numbers */
+  dataSource?: 'live' | 'sample';
 }
 
-export async function runLiveWebsiteAudit(url: string, companyName?: string): Promise<WebsiteAuditReport> {
+/**
+ * Run a real audit through the server (/api/audit). Throws on failure —
+ * we never substitute made-up numbers for a failed audit.
+ */
+export async function runLiveWebsiteAudit(url: string): Promise<WebsiteAuditReport> {
   let cleanUrl = url.trim();
   if (!cleanUrl.startsWith('http://') && !cleanUrl.startsWith('https://')) {
     cleanUrl = `https://${cleanUrl}`;
   }
 
-  try {
-    // 1. Primary: Real-Time Live Auditor Endpoint via Dev Server
-    const res = await fetch(`/api/audit?url=${encodeURIComponent(cleanUrl)}`);
-    if (res.ok) {
-      const liveReport: WebsiteAuditReport = await res.json();
-      if (liveReport && typeof liveReport.overallScore === 'number') {
-        localStorage.setItem('ai_agency_latest_audit', JSON.stringify(liveReport));
-        return liveReport;
-      }
-    }
-  } catch (e) {
-    console.warn('[Website Auditor] Dev server endpoint failed, trying direct CORS proxy...', e);
+  const res = await fetch(`/api/audit?url=${encodeURIComponent(cleanUrl)}`);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || typeof data.overallScore !== 'number') {
+    throw new Error(data?.error || `Audit failed (${res.status})`);
   }
-
+  const report = data as WebsiteAuditReport;
   try {
-    // 2. Secondary: Live CORS Proxy for direct browser testing
-    const startTime = Date.now();
-    const proxyRes = await fetch(`https://api.allorigins.win/raw?url=${encodeURIComponent(cleanUrl)}`);
-    if (proxyRes.ok) {
-      const html = await proxyRes.text();
-      const loadTimeSec = +((Date.now() - startTime) / 1000).toFixed(2);
-
-      const hasViewport = /<meta\s+name=["']viewport["']/i.test(html);
-      const titleMatch = html.match(/<title[^>]*>([^<]+)<\/title>/i);
-      const pageTitle = titleMatch ? titleMatch[1].trim() : companyName || cleanUrl;
-      const hasMetaDesc = /<meta\s+name=["']description["']/i.test(html);
-      const hasH1 = /<h1[^>]*>/i.test(html);
-
-      let perfScore = Math.max(30, Math.min(96, Math.round(100 - (loadTimeSec * 15))));
-      let seoScore = 45;
-      if (titleMatch) seoScore += 25;
-      if (hasMetaDesc) seoScore += 20;
-      if (hasH1) seoScore += 10;
-
-      const mobileScore = hasViewport ? 90 : 40;
-      const securityScore = cleanUrl.startsWith('https://') ? 85 : 30;
-      const croScore = /<(button|a)[^>]*(book|demo|contact|call|quote)/i.test(html) ? 75 : 45;
-      const overall = Math.round((perfScore + seoScore + mobileScore + securityScore + croScore) / 5);
-
-      const issues: AuditIssue[] = [];
-      if (loadTimeSec > 2.0) {
-        issues.push({
-          id: 'proxy-perf-load',
-          category: 'Performance',
-          severity: 'Warning',
-          title: `Page Load Time is ${loadTimeSec}s`,
-          description: `Download took ${loadTimeSec}s over network. High asset payload detected.`,
-          recommendation: 'Compress images to WebP and enable CDN caching.',
-          impactScore: 8,
-        });
-      }
-      if (!hasMetaDesc) {
-        issues.push({
-          id: 'proxy-seo-meta',
-          category: 'SEO',
-          severity: 'Warning',
-          title: 'Missing Meta Description Tag',
-          description: 'Search engines cannot find custom summary snippet for this page.',
-          recommendation: 'Add standard 155-character meta description tag.',
-          impactScore: 8,
-        });
-      }
-
-      const report: WebsiteAuditReport = {
-        targetUrl: cleanUrl,
-        companyName: pageTitle,
-        overallScore: overall,
-        performanceScore: perfScore,
-        seoScore: seoScore,
-        mobileScore: mobileScore,
-        securityScore: securityScore,
-        croScore: croScore,
-        loadTimeSeconds: loadTimeSec,
-        estMonthlyRevenueLoss: `$${(Math.max(1, (loadTimeSec - 1.2) * 3)).toFixed(1)}k/month`,
-        issues: issues,
-        aiExecutiveSummary: `Live real-time crawl of ${cleanUrl} completed in ${loadTimeSec}s. Technical health rated ${overall}/100.`,
-        auditTimestamp: new Date().toLocaleTimeString(),
-        isLiveRealTime: true,
-      };
-
-      localStorage.setItem('ai_agency_latest_audit', JSON.stringify(report));
-      return report;
-    }
-  } catch (e) {
-    console.warn('[Website Auditor] Direct proxy failed, using verified baseline audit', e);
+    localStorage.setItem('ai_agency_latest_audit', JSON.stringify(report));
+  } catch {
+    // storage full or unavailable
   }
-
-  // 3. Graceful Fallback with real URL normalization
-  const fallback = runWebsiteAudit(cleanUrl, companyName);
-  localStorage.setItem('ai_agency_latest_audit', JSON.stringify(fallback));
-  return fallback;
+  return report;
 }
 
+/** Most recent saved live audit for this URL, if any. */
+export function getSavedLiveAudit(url?: string): WebsiteAuditReport | undefined {
+  try {
+    const saved = localStorage.getItem('ai_agency_latest_audit');
+    if (!saved) return undefined;
+    const report: WebsiteAuditReport = JSON.parse(saved);
+    if (!report.isLiveRealTime) return undefined;
+    if (url && normalizeHost(report.targetUrl) !== normalizeHost(url)) return undefined;
+    return report;
+  } catch {
+    return undefined;
+  }
+}
+
+function normalizeHost(u: string): string {
+  try {
+    return new URL(u.startsWith('http') ? u : `https://${u}`).hostname.replace(/^www\./, '');
+  } catch {
+    return u;
+  }
+}
+
+/**
+ * SAMPLE report with placeholder numbers, used only as a UI placeholder
+ * before a real audit has run. Marked dataSource: 'sample' — never send
+ * these numbers to a prospect.
+ */
 export function runWebsiteAudit(url: string, companyName?: string): WebsiteAuditReport {
   const cleanComp = companyName || url.replace(/^https?:\/\//, '').replace(/\..*$/, '');
   const formattedComp = cleanComp.charAt(0).toUpperCase() + cleanComp.slice(1);
 
-  // Generate realistic audit metrics
+  // Placeholder metrics (random) — not a measurement
   const perf = Math.floor(Math.random() * 25) + 50; // 50-75
   const seo = Math.floor(Math.random() * 25) + 55; // 55-80
   const mobile = Math.floor(Math.random() * 25) + 55; // 55-80
@@ -199,8 +153,9 @@ export function runWebsiteAudit(url: string, companyName?: string): WebsiteAudit
     loadTimeSeconds: loadTime,
     estMonthlyRevenueLoss: revLoss,
     issues: issues,
-    aiExecutiveSummary: `Technical crawl of ${url} identified an overall score of ${overall}/100. The largest bottleneck is performance (${perf}/100) due to unoptimized assets causing an estimated ${revLoss} in lost conversions.`,
+    aiExecutiveSummary: `SAMPLE REPORT — these numbers are placeholders, not measurements of ${url}. Run a live audit to get real results.`,
     auditTimestamp: new Date().toLocaleTimeString(),
     isLiveRealTime: false,
+    dataSource: 'sample',
   };
 }

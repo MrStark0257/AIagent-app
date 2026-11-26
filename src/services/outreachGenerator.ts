@@ -78,9 +78,14 @@ Niche: ${lead.niche}
 Location: ${lead.location}
 Website: ${lead.website}
 Tech Stack: ${lead.techStack.join(', ')}
-SEO Score: ${auditReport ? auditReport.overallScore : lead.initialSeoScore}/100
-Mobile Load Speed: ${auditReport ? auditReport.loadTimeSeconds + 's' : '4.2s'}
-Est Monthly Revenue Loss: ${auditReport ? auditReport.estMonthlyRevenueLoss : '$8.5k/month'}
+${auditReport?.isLiveRealTime
+  ? `Live audit results (measured):
+- Overall heuristic score: ${auditReport.overallScore}/100
+- HTML response time: ${auditReport.loadTimeSeconds}s
+- Issues found: ${auditReport.issues.map((i) => i.title).join('; ') || 'none'}`
+  : 'No audit data is available for this site.'}
+
+Rules: Only cite numbers listed above. Do not invent statistics, percentages, revenue figures, competitor benchmarks, or past client results.
 
 Angle strategy requested: ${angle}
 ${customInstruction ? `Special Custom Requirement: ${customInstruction}` : ''}
@@ -122,72 +127,79 @@ export function generatePersonalizedOutreach(
   angle: 'audit-focused' | 'roi-focused' | 'competitor-focused' = 'audit-focused'
 ): GeneratedOutreach {
   const comp = lead.companyName;
-  const name = lead.contactName.split(' ')[0]; // First name
-  const loadTime = auditReport ? `${auditReport.loadTimeSeconds}s` : '4.2s';
-  const revLoss = auditReport ? auditReport.estMonthlyRevenueLoss : '$8.5k/month';
-  const score = auditReport ? auditReport.overallScore : lead.initialSeoScore;
+  const contact = (lead.contactName || '').trim();
+  const words = contact.split(/\s+/);
+  const firstName = !contact || /not listed|unknown/i.test(contact)
+    ? 'there'
+    : words[0] === 'Dr.' ? words.slice(0, 2).join(' ') : words[0];
+  const site = lead.website || 'your website';
+
+  // Only quote numbers from a real, live audit.
+  const live = auditReport?.isLiveRealTime ? auditReport : undefined;
+  const topIssues = live ? live.issues.slice(0, 2).map((i) => i.title) : [];
+  const findingsList = topIssues.length
+    ? topIssues.map((t, i) => `${i + 1}. ${t}`).join('\n')
+    : '1. A few page-speed and on-page SEO items worth a look\n2. How clearly the main call-to-action stands out';
+  const speedNote = live ? ` (the homepage took ${live.loadTimeSeconds}s to respond in our test)` : '';
+  const scoreNote = live ? ` Our automated check scored it ${live.overallScore}/100.` : '';
 
   if (angle === 'audit-focused') {
     return {
       angle: 'audit-focused',
-      emailSubject: `Quick audit of ${comp}'s site (${score}/100 score)`,
-      emailBody: `Hi ${name},
+      emailSubject: live ? `Quick audit of ${comp}'s site (${live.overallScore}/100)` : `A few quick ideas for ${comp}'s website`,
+      emailBody: `Hi ${firstName},
 
-I was looking at ${comp}'s website (${lead.website}) while analyzing top ${lead.niche} companies in ${lead.location}.
+I was looking at ${comp}'s website (${site}) and ran a quick automated check.${scoreNote}
 
-We ran a quick AI performance scan and noticed a couple of low-hanging fixes:
-1. Mobile page load takes ${loadTime} (losing up to 35% of mobile traffic).
-2. Missing primary CTA above the fold in the hero banner.
+A couple of things stood out:
+${findingsList}
 
-These 2 issues are costing an estimated ${revLoss} in lost lead inquiries.
-
-I put together a free 2-minute visual audit showing exact fixes. Would you be open to taking a look?
+I can put together a short write-up of the fixes. Would that be useful?
 
 Best,
-AI Sales Agent @ AgentHarness`,
-      linkedInInMail: `Hi ${name}, quick note regarding ${comp}'s website mobile speed (${loadTime}). We ran an automated audit and found 2 quick optimizations that can boost lead conversions by ~24%. Worth a quick 3-min chat?`,
-      coldCallScript: `Hey ${name}, this is [Your Name] calling about ${comp}. I know I caught you out of nowhere, but we ran a performance audit on your website and noticed your mobile site takes ${loadTime} to load, which is hurting your Google ranking in ${lead.location}. If I sent over a 1-page visual fix guide, would you be open to reviewing it?`,
-      videoPitchScript: `Hey ${name}! In this 45-second video, I'm sharing my screen with ${comp}'s website. Watch what happens when we simulate mobile loading speeds... (show Lighthouse bottleneck). Here is how we fixed this for similar ${lead.niche} clients to increase bookings by 32%.`,
+[Your Name]`,
+      linkedInInMail: `Hi ${firstName}, I ran a quick automated check on ${comp}'s website${speedNote} and noted a couple of easy fixes. Happy to share the notes if useful.`,
+      coldCallScript: `Hi ${firstName}, this is [Your Name]. I ran a quick check on ${comp}'s website${speedNote} and spotted a couple of fixes that could help. Could I email you a one-page summary?`,
+      videoPitchScript: `Hi ${firstName}! In this short video I'm walking through ${comp}'s website and the items our audit flagged${topIssues.length ? `: ${topIssues.join(' and ')}` : ''}, plus how I'd fix them.`,
     };
   } else if (angle === 'roi-focused') {
     return {
       angle: 'roi-focused',
-      emailSubject: `Estimated ${revLoss} leak on ${comp}'s site`,
-      emailBody: `Hi ${name},
+      emailSubject: `Could ${comp}'s website be bringing in more enquiries?`,
+      emailBody: `Hi ${firstName},
 
-Most ${lead.niche} businesses in ${lead.location} lose 20-30% of high-intent website traffic due to slow mobile load times and friction in their booking forms.
+For many ${lead.niche} businesses, small website issues — slow pages, a hard-to-find booking button — quietly cost enquiries.${scoreNote}
 
-Based on ${comp}'s current traffic and website score (${score}/100), our AI model estimates you're leaving approximately ${revLoss} on the table every month.
+${topIssues.length ? `On ${comp}'s site, our check flagged:
+${findingsList}
 
-We've automated the exact playbook to recover this lost revenue within 14 days.
+` : ''}I'd be glad to walk through what fixing these could mean for ${comp}, using your own numbers.
 
-Do you have 10 minutes this Thursday to walk through the numbers?
+Do you have 10 minutes this week?
 
 Best,
-AI Revenue Agent @ AgentHarness`,
-      linkedInInMail: `Hey ${name}, loved what ${comp} is doing in ${lead.niche}! Quick question: are you currently optimizing your mobile landing pages? We identified an estimated ${revLoss} revenue opportunity on your site. Happy to share the report.`,
-      coldCallScript: `Hi ${name}, I'm calling because our data model flagged ${comp} as a top candidate for a 20%+ increase in online lead conversions in ${lead.location}. We helped a similar business recover ${revLoss} in lost traffic. Got 30 seconds to explain how?`,
-      videoPitchScript: `Hi ${name}, I built this custom ROI breakdown specifically for ${comp}. Let's look at your conversion pipeline metrics and how fixing your mobile CTA friction yields immediate revenue.`,
+[Your Name]`,
+      linkedInInMail: `Hi ${firstName}, I help ${lead.niche} businesses turn more website visitors into enquiries. I took a quick look at ${comp}'s site and have a few ideas — open to a short chat?`,
+      coldCallScript: `Hi ${firstName}, this is [Your Name]. I work with ${lead.niche} businesses on getting more enquiries from their websites. I looked at ${comp}'s site and have a couple of specific ideas. Do you have 30 seconds?`,
+      videoPitchScript: `Hi ${firstName}, here's a quick look at ${comp}'s website and the changes I think would make it easier for visitors to get in touch.`,
     };
   } else {
     return {
       angle: 'competitor-focused',
-      emailSubject: `How ${comp} compares to top ${lead.niche} competitors in ${lead.location}`,
-      emailBody: `Hi ${name},
+      emailSubject: `How ${comp}'s website stacks up locally`,
+      emailBody: `Hi ${firstName},
 
-We recently benchmarked top ${lead.niche} websites in ${lead.location} across speed, SEO, and lead conversion rates.
+I've been reviewing ${lead.niche} websites in ${lead.location} — speed, SEO basics and how easy it is to book or call.${scoreNote}
 
-Currently, ${comp}'s site scores ${score}/100, while top competitors are averaging 84/100 (mainly due to faster mobile load times and instant booking widgets).
+I'd be happy to run the same check on a couple of competitors you choose and send you a side-by-side.
 
-I compiled a side-by-side competitor audit report showing the 3 key gaps ${comp} can plug this week.
-
-Can I drop the PDF link in your inbox?
+Interested?
 
 Best,
-AI Growth Specialist @ AgentHarness`,
-      linkedInInMail: `Hi ${name}, we benchmarked ${comp} against top ${lead.niche} players in ${lead.location}. Would you be interested in seeing where your website ranks in mobile speed and SEO score?`,
-      coldCallScript: `Hi ${name}, calling from AgentHarness. We just published our 2026 ${lead.niche} Digital Benchmarking Report for ${lead.location}. ${comp} ranked in the top percentile for brand, but has a 2-step gap in mobile loading speed. Mind if I email you the comparison chart?`,
-      videoPitchScript: `Hey ${name}, here is a side-by-side benchmark comparing ${comp}'s website against 3 top competitors in ${lead.location}. Notice how competitor X loads in 1.2s while ${comp} takes ${loadTime}...`,
+[Your Name]`,
+      linkedInInMail: `Hi ${firstName}, I've been reviewing ${lead.niche} websites in ${lead.location}. Would a side-by-side of ${comp} vs. a couple of local competitors be useful?`,
+      coldCallScript: `Hi ${firstName}, this is [Your Name]. I compare ${lead.niche} websites in ${lead.location} on speed, SEO and booking flow. Would you like a free side-by-side of ${comp} and two competitors of your choice?`,
+      videoPitchScript: `Hey ${firstName}, in this video I compare ${comp}'s website with a couple of local competitors on speed, SEO basics and how easy it is to get in touch.`,
     };
   }
 }

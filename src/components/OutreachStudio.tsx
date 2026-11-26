@@ -1,15 +1,15 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { Lead } from '../services/leadScraper';
-import type { WebsiteAuditReport } from '../services/websiteAuditor';
+import { getSavedLiveAudit, type WebsiteAuditReport } from '../services/websiteAuditor';
 import { generatePersonalizedOutreach, generateLiveOutreachWithGemini, type GeneratedOutreach } from '../services/outreachGenerator';
-import { getRotationStats } from '../services/geminiService';
+import { getRotationStats, refreshRotationStats } from '../services/geminiService';
 import { Mail, Sparkles, Copy, Check, Send, PhoneCall, Video, Share2, RefreshCw, Key, UserCheck } from 'lucide-react';
 import { CHARACTERS } from '../data/characters';
 import { cartoonAudio } from '../utils/audio';
 import confetti from 'canvas-confetti';
 
 interface OutreachStudioProps {
-  selectedLead?: Lead;
+  selectedLead: Lead;
   selectedAudit?: WebsiteAuditReport;
   onSendToSequencer: (lead: Lead, outreach: GeneratedOutreach) => void;
 }
@@ -19,31 +19,11 @@ export const OutreachStudio: React.FC<OutreachStudioProps> = ({
   selectedAudit,
   onSendToSequencer,
 }) => {
-  const defaultLead: Lead = selectedLead || {
-    id: 'demo-lead',
-    companyName: 'Apex Dental Care',
-    contactName: 'Dr. Marcus Vance',
-    role: 'Owner & Chief Dentist',
-    email: 'marcus@apexdental.com',
-    phone: '+1 (555) 234-8901',
-    website: 'https://apexdentalcare.com',
-    niche: 'Dental & Healthcare',
-    location: 'Austin, TX',
-    techStack: ['WordPress', 'Google Ads'],
-    estimatedRevenue: '$1.2M/yr',
-    initialSeoScore: 54,
-    mobileResponsive: false,
-    status: 'audited',
-    leadScore: 88,
-  };
+  const defaultLead: Lead = selectedLead;
 
-  const effectiveAudit: WebsiteAuditReport | undefined = selectedAudit || (() => {
-    try {
-      const saved = localStorage.getItem('ai_agency_latest_audit');
-      if (saved) return JSON.parse(saved);
-    } catch (e) {}
-    return undefined;
-  })();
+  // Only real (live) audit data for THIS lead's site is used in outreach copy.
+  const effectiveAudit: WebsiteAuditReport | undefined =
+    (selectedAudit?.isLiveRealTime ? selectedAudit : undefined) || getSavedLiveAudit(defaultLead.website);
 
   const [angle, setAngle] = useState<'audit-focused' | 'roi-focused' | 'competitor-focused'>('audit-focused');
   const [activeChannel, setActiveChannel] = useState<'email' | 'linkedin' | 'phone' | 'video'>('email');
@@ -55,6 +35,12 @@ export const OutreachStudio: React.FC<OutreachStudioProps> = ({
   const [isGeneratingGemini, setIsGeneratingGemini] = useState<boolean>(false);
   const [rotStats, setRotStats] = useState(getRotationStats());
   const [showKeyModal, setShowKeyModal] = useState<boolean>(false);
+
+  useEffect(() => {
+    let alive = true;
+    refreshRotationStats().then((st) => { if (alive) setRotStats(st); });
+    return () => { alive = false; };
+  }, []);
   const [customKeyInput, setCustomKeyInput] = useState<string>(() => {
     return localStorage.getItem('ai_deepseek_api_key') || localStorage.getItem('ai_gemini_api_key') || '';
   });
@@ -251,7 +237,7 @@ export const OutreachStudio: React.FC<OutreachStudioProps> = ({
           <div className="p-3 bg-white rounded-xl border-2 border-slate-900 shadow-[2px_2px_0px_#0f172a] space-y-2 mt-2">
             <div className="flex justify-between items-center text-slate-800 font-bold">
               <span>Enter DeepSeek or Gemini API Key:</span>
-              <span className="text-[10px] text-slate-500 font-normal">Saved in local browser storage (100% private)</span>
+              <span className="text-[10px] text-slate-500 font-normal">Stored in this browser only; sent to the app's own server for each AI call</span>
             </div>
             <div className="flex gap-2">
               <input
@@ -301,9 +287,13 @@ export const OutreachStudio: React.FC<OutreachStudioProps> = ({
           </div>
         </div>
 
-        {effectiveAudit && (
+        {effectiveAudit ? (
           <div className="px-3 py-1 bg-emerald-100 border border-slate-900 rounded-lg text-emerald-900 font-bold">
             ✓ Live Audit Score: {effectiveAudit.overallScore}/100 ({effectiveAudit.loadTimeSeconds}s load time)
+          </div>
+        ) : (
+          <div className="px-3 py-1 bg-amber-100 border border-slate-900 rounded-lg text-amber-900 font-bold">
+            No live audit for this site yet — copy won't quote any numbers
           </div>
         )}
       </div>

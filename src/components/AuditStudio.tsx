@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { runLiveWebsiteAudit, runWebsiteAudit, type WebsiteAuditReport } from '../services/websiteAuditor';
+import React, { useEffect, useRef, useState } from 'react';
+import { runLiveWebsiteAudit, runWebsiteAudit, getSavedLiveAudit, type WebsiteAuditReport } from '../services/websiteAuditor';
 import type { Lead } from '../services/leadScraper';
 import { Sparkles, Download, Gauge, Globe, CheckCircle2, ArrowRight, UserCheck } from 'lucide-react';
 import { CHARACTERS } from '../data/characters';
@@ -18,13 +18,11 @@ export const AuditStudio: React.FC<AuditStudioProps> = ({
   onAddToCRM,
 }) => {
   const [targetUrl, setTargetUrl] = useState<string>(selectedLead ? selectedLead.website : 'https://apexdentalcare.com');
-  const [auditReport, setAuditReport] = useState<WebsiteAuditReport>(() => {
-    try {
-      const saved = localStorage.getItem('ai_agency_latest_audit');
-      if (saved) return JSON.parse(saved);
-    } catch (e) {}
-    return runWebsiteAudit(selectedLead ? selectedLead.website : 'https://apexdentalcare.com', selectedLead?.companyName);
-  });
+  // Start from a saved live audit for this site, else a clearly-labelled sample placeholder.
+  const [auditReport, setAuditReport] = useState<WebsiteAuditReport>(() =>
+    getSavedLiveAudit(selectedLead?.website) ||
+    runWebsiteAudit(selectedLead ? selectedLead.website : 'https://apexdentalcare.com', selectedLead?.companyName)
+  );
   const [isAuditing, setIsAuditing] = useState<boolean>(false);
 
   // Research Agent Operator (Dwight)
@@ -35,31 +33,48 @@ export const AuditStudio: React.FC<AuditStudioProps> = ({
     `📊 [Research Agent ${auditAgent.name}] Ready to audit target URLs for SEO, speed, security & CRO revenue leaks in real-time.`
   ]);
 
-  const handleRunAudit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!targetUrl.trim()) return;
+  const runAudit = async (url: string) => {
+    if (!url.trim()) return;
 
     cartoonAudio.playSuccess();
     setIsAuditing(true);
     setAgentLiveLog(prev => [
-      `🔎 [Research Agent ${auditAgent.name}] Initiating live real-time network crawl of "${targetUrl}"...`,
+      `🔎 [Research Agent ${auditAgent.name}] Initiating live network crawl of "${url}"...`,
       ...prev.slice(0, 4)
     ]);
 
     try {
-      const report = await runLiveWebsiteAudit(targetUrl, selectedLead?.companyName);
+      const report = await runLiveWebsiteAudit(url);
       setAuditReport(report);
       setAgentLiveLog(prev => [
-        `✅ [Research Agent ${auditAgent.name}] Real-time audit completed for "${targetUrl}"! Score: ${report.overallScore}/100, Latency: ${report.loadTimeSeconds}s, Est Loss: ${report.estMonthlyRevenueLoss}`,
+        `✅ [Research Agent ${auditAgent.name}] Live audit completed for "${url}"! Score: ${report.overallScore}/100, Latency: ${report.loadTimeSeconds}s, Est Loss: ${report.estMonthlyRevenueLoss}`,
         ...prev.slice(0, 4)
       ]);
       confetti({ particleCount: 80, spread: 70, origin: { y: 0.6 } });
     } catch (err: any) {
       console.error(err);
+      setAgentLiveLog(prev => [
+        `❌ [Research Agent ${auditAgent.name}] Audit of "${url}" failed: ${err?.message || 'unknown error'}. No numbers were made up.`,
+        ...prev.slice(0, 4)
+      ]);
     } finally {
       setIsAuditing(false);
     }
   };
+
+  const handleRunAudit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void runAudit(targetUrl);
+  };
+
+  // Auto-run a live audit when we only have a sample for the selected lead's site.
+  const autoRan = useRef(false);
+  useEffect(() => {
+    if (autoRan.current || !selectedLead?.website || auditReport.isLiveRealTime) return;
+    autoRan.current = true;
+    void runAudit(selectedLead.website);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleDownloadReport = () => {
     cartoonAudio.playSuccess();
@@ -157,11 +172,11 @@ export const AuditStudio: React.FC<AuditStudioProps> = ({
               {auditReport.isLiveRealTime ? (
                 <span className="px-2 py-0.5 rounded-full bg-emerald-400 text-slate-900 font-mono text-[9px] font-black border border-emerald-300 flex items-center gap-1 shadow-[1px_1px_0px_#0f172a]">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-950 animate-ping" />
-                  <span>🟢 REAL-TIME LIVE AUDIT ({auditReport.loadTimeSeconds}s)</span>
+                  <span>🟢 LIVE AUDIT ({auditReport.loadTimeSeconds}s)</span>
                 </span>
               ) : (
-                <span className="px-2 py-0.5 rounded-full bg-amber-400 text-slate-900 font-mono text-[9px] font-bold">
-                  Baseline Profile
+                <span className="px-2 py-0.5 rounded-full bg-rose-400 text-slate-900 font-mono text-[9px] font-black border border-slate-900">
+                  ⚠ SAMPLE — placeholder numbers, not a real audit
                 </span>
               )}
             </div>
@@ -275,7 +290,7 @@ export const AuditStudio: React.FC<AuditStudioProps> = ({
           <button
             onClick={() => {
               cartoonAudio.playPop();
-              onAddToCRM(selectedLead, auditReport);
+              onAddToCRM(selectedLead, auditReport.isLiveRealTime ? auditReport : undefined);
             }}
             className="px-4 py-2 bg-slate-100 text-slate-800 font-extrabold text-xs rounded-xl border-2 border-slate-900 shadow-[2px_2px_0px_#0f172a] hover:bg-slate-200"
           >
@@ -285,7 +300,7 @@ export const AuditStudio: React.FC<AuditStudioProps> = ({
           <button
             onClick={() => {
               cartoonAudio.playPop();
-              onGenerateOutreachWithAudit(selectedLead, auditReport);
+              onGenerateOutreachWithAudit(selectedLead, auditReport.isLiveRealTime ? auditReport : undefined);
             }}
             className="cartoon-button-primary px-5 py-2.5 text-xs sm:text-sm flex items-center gap-2"
           >

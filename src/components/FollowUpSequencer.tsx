@@ -7,7 +7,7 @@ import { cartoonAudio } from '../utils/audio';
 import confetti from 'canvas-confetti';
 
 interface FollowUpSequencerProps {
-  activeLead?: Lead;
+  activeLead: Lead;
   activeOutreach?: GeneratedOutreach;
   onMoveToCRM: (lead: Lead, stage: 'demo_scheduled' | 'closed_won') => void;
 }
@@ -25,23 +25,7 @@ export const FollowUpSequencer: React.FC<FollowUpSequencerProps> = ({
   activeOutreach,
   onMoveToCRM,
 }) => {
-  const lead = activeLead || {
-    id: 'demo-lead',
-    companyName: 'Apex Dental Care',
-    contactName: 'Dr. Marcus Vance',
-    role: 'Owner & Chief Dentist',
-    email: 'marcus@apexdental.com',
-    phone: '+1 (555) 234-8901',
-    website: 'https://apexdentalcare.com',
-    niche: 'Dental & Healthcare',
-    location: 'Austin, TX',
-    techStack: ['WordPress'],
-    estimatedRevenue: '$1.2M/yr',
-    initialSeoScore: 54,
-    mobileResponsive: false,
-    status: 'contacted',
-    leadScore: 88,
-  };
+  const lead: Lead = activeLead;
 
   // Mailing & Follow-up Sequencer Operator (Pam)
   const sequenceAgent = CHARACTERS.find(c => c.id === 'pam' || c.title.includes('Mailing')) || CHARACTERS[1];
@@ -265,7 +249,6 @@ export const FollowUpSequencer: React.FC<FollowUpSequencerProps> = ({
               onClick={() => {
                 cartoonAudio.playSuccess();
                 onMoveToCRM(lead, 'demo_scheduled');
-                alert('Moved deal to Demo Scheduled stage in Sales CRM!');
               }}
               className="cartoon-button-primary px-5 py-2 text-xs flex items-center gap-2"
             >

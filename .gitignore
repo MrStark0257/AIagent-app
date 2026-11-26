@@ -55,3 +55,6 @@ coverage/
 .Trashes
 ehthumbs.db
 Thumbs.db
+
+# Shared lead store (server data)
+data/

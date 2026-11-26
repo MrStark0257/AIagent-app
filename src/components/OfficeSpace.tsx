@@ -395,7 +395,7 @@ export const OfficeSpace: React.FC<OfficeSpaceProps> = ({
               ...emp,
               status: 'typing' as const,
               currentTask: '⚡ [AUTO-HUNTER ACTIVE] Scraping & evaluating client leads in background',
-              screenOutput: `[${emp.aiEngine.name.toUpperCase()} • BIZDEV AGENT 💼]\nState: 🟢 AUTO-HUNTER ENGINE ACTIVE (6.5s Interval)\n> Continuously scanning target directories for verified leads...\n> Auto-populating high-intent prospects for Boss!`
+              screenOutput: `[${emp.aiEngine.name.toUpperCase()} • BIZDEV AGENT 💼]\nState: 🟢 AUTO-HUNTER ENGINE ACTIVE (12s interval, runs on every tab)\n> Continuously scanning target directories for verified leads...\n> Auto-populating high-intent prospects for Boss!`
             };
           } else {
             return {

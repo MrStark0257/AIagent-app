@@ -1,49 +1,21 @@
-import React, { useState, useEffect } from 'react';
-import { type Lead, INITIAL_LEADS } from '../services/leadScraper';
+import React, { useState } from 'react';
+import type { Lead } from '../services/leadScraper';
+import { useLeads, updateLead } from '../services/leadStore';
 import { Sparkles, UserCheck, Database } from 'lucide-react';
 import { CHARACTERS } from '../data/characters';
 import { cartoonAudio } from '../utils/audio';
 import confetti from 'canvas-confetti';
 
 interface SalesPipelineProps {
-  pipelineLeads?: Lead[];
   onSelectLead: (lead: Lead) => void;
-  onUpdateLeads?: (leads: Lead[]) => void;
 }
 
 export const SalesPipeline: React.FC<SalesPipelineProps> = ({
-  pipelineLeads,
   onSelectLead,
-  onUpdateLeads,
 }) => {
-  const [leads, setLeads] = useState<Lead[]>(() => {
-    try {
-      const saved = localStorage.getItem('ai_agency_crm_leads');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch (e) {}
-    return pipelineLeads && pipelineLeads.length > 0 ? pipelineLeads : INITIAL_LEADS;
-  });
-
-  // Sync with incoming props if new leads are routed
-  useEffect(() => {
-    if (pipelineLeads && pipelineLeads.length > 0) {
-      setLeads((prev) => {
-        const existingIds = new Set(prev.map(l => l.id));
-        const newFromProps = pipelineLeads.filter(l => !existingIds.has(l.id));
-        if (newFromProps.length > 0) {
-          const combined = [...newFromProps, ...prev];
-          try {
-            localStorage.setItem('ai_agency_crm_leads', JSON.stringify(combined));
-          } catch (e) {}
-          return combined;
-        }
-        return prev;
-      });
-    }
-  }, [pipelineLeads]);
+  // CRM = leads in the shared store that were added to the pipeline.
+  const { leads: allLeads, error: storeError } = useLeads();
+  const leads = allLeads.filter((l) => l.inPipeline);
 
   // Operations Agent (Angela) & Financial Analyst (Kevin)
   const crmAgent = CHARACTERS.find(c => c.id === 'angela' || c.title.includes('Operations')) || CHARACTERS[4];
@@ -69,12 +41,7 @@ export const SalesPipeline: React.FC<SalesPipelineProps> = ({
 
   const handleMoveStage = (leadId: string, nextStatus: Lead['status']) => {
     cartoonAudio.playSuccess();
-    const updated = leads.map((l) => (l.id === leadId ? { ...l, status: nextStatus } : l));
-    setLeads(updated);
-    try {
-      localStorage.setItem('ai_agency_crm_leads', JSON.stringify(updated));
-    } catch (e) {}
-    if (onUpdateLeads) onUpdateLeads(updated);
+    updateLead(leadId, { status: nextStatus }).catch((e) => alert(`Could not move the lead: ${e.message}`));
 
     const changedLead = leads.find(l => l.id === leadId);
     setAgentLiveLog(prev => [
@@ -89,7 +56,12 @@ export const SalesPipeline: React.FC<SalesPipelineProps> = ({
 
   return (
     <div className="w-full space-y-6">
-      
+      {storeError && (
+        <div className="cartoon-card p-3 bg-rose-100 text-rose-900 text-xs font-bold">
+          ⚠ Could not reach the shared lead list: {storeError}. Is the app server running?
+        </div>
+      )}
+
       {/* Top Hero & Analytics Cards - Powered by Angela & Kevin */}
       <div className="cartoon-card p-6 bg-gradient-to-r from-emerald-100 via-amber-100 to-purple-100 flex flex-wrap items-center justify-between gap-4 border-4 border-slate-900 shadow-[6px_6px_0px_#0f172a] rounded-2xl">
         <div className="space-y-2 max-w-2xl">

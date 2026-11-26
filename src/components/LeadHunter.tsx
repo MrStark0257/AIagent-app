@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
-import { type Lead, scrapeLiveLeadsWithGemini, getStoredLeads, saveStoredLeads } from '../services/leadScraper';
+import React, { useState } from 'react';
+import { type Lead, findLeads, isWorldwide } from '../services/leadScraper';
+import { useLeads, getLeads, addLeads, deleteLead } from '../services/leadStore';
 import { CHARACTERS } from '../data/characters';
-import { Search, Sparkles, Filter, Mail, Phone, ExternalLink, Flame, UserCheck, Play, Pause, MapPin, Database } from 'lucide-react';
+import { Search, Sparkles, Filter, Mail, Phone, ExternalLink, Flame, UserCheck, Play, Pause, MapPin, Database, Trash2 } from 'lucide-react';
 import { cartoonAudio } from '../utils/audio';
 import confetti from 'canvas-confetti';
 
@@ -9,6 +10,12 @@ interface LeadHunterProps {
   onAuditLead: (lead: Lead) => void;
   onGenerateOutreach: (lead: Lead) => void;
   onAddToPipeline: (lead: Lead) => void;
+  niche: string;
+  onNicheChange: (niche: string) => void;
+  location: string;
+  onLocationChange: (location: string) => void;
+  /** Most recent lead added by the background auto-hunter (App level). */
+  lastAutoFound?: Lead;
   isAutoHunting?: boolean;
   onToggleAutoHunting?: (val: boolean) => void;
 }
@@ -17,55 +24,34 @@ export const LeadHunter: React.FC<LeadHunterProps> = ({
   onAuditLead,
   onGenerateOutreach,
   onAddToPipeline,
+  niche: selectedNiche,
+  onNicheChange: setSelectedNiche,
+  location: searchLocation,
+  onLocationChange: setSearchLocation,
+  lastAutoFound,
   isAutoHunting = false,
   onToggleAutoHunting,
 }) => {
-  const [leads, setLeads] = useState<Lead[]>(getStoredLeads);
-  const [selectedNiche, setSelectedNiche] = useState<string>('All');
-  const [searchLocation, setSearchLocation] = useState<string>('Austin, TX');
+  const { leads, loaded, error: storeError } = useLeads();
+  const regionLabel = isWorldwide(searchLocation) ? 'worldwide 🌍' : `in ${searchLocation}`;
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [isScraping, setIsScraping] = useState<boolean>(false);
-  const [addedLeadIds, setAddedLeadIds] = useState<{ [key: string]: boolean }>({});
-
-  // Sync leads to persistent local storage on changes
-  useEffect(() => {
-    saveStoredLeads(leads);
-  }, [leads]);
 
   // Lead / BizDev Agent Operator (Jim)
   const leadAgent = CHARACTERS.find(c => c.id === 'jim' || c.title.includes('BizDev') || c.title.includes('Lead')) || CHARACTERS[2];
 
   const [agentLiveLog, setAgentLiveLog] = useState<string[]>([
-    `💼 [Lead Agent ${leadAgent.name}] Loaded initial lead directory for Austin, TX.`,
-    `🎯 [Lead Agent ${leadAgent.name}] Ready for live Gemini business scraping in any city.`
+    `💼 [Lead Agent ${leadAgent.name}] Connected to the team's shared lead list.`,
+    `🎯 [Lead Agent ${leadAgent.name}] Ready to look up real businesses (OpenStreetMap) anywhere in the world — leave the region empty for worldwide.`
   ]);
 
-  // AUTOMATIC BACKGROUND LEAD DISCOVERY BY LEAD AGENT (JIM)
-  useEffect(() => {
-    if (!isAutoHunting) return;
-
-    const interval = setInterval(async () => {
-      const availableNiches = ['Dental & Healthcare', 'Real Estate', 'Local Services', 'Legal & Finance'];
-      const targetNiche = selectedNiche === 'All'
-        ? availableNiches[Math.floor(Math.random() * availableNiches.length)]
-        : selectedNiche;
-
-      try {
-        const discovered = await scrapeLiveLeadsWithGemini(targetNiche, searchLocation);
-        if (discovered.length > 0) {
-          const newLead = discovered[0];
-          setLeads(prev => [newLead, ...prev]);
-
-          setAgentLiveLog(prev => [
-            `⚡ [Lead Agent ${leadAgent.name} • LIVE SCRAPER] Auto-scraped real business "${newLead.companyName}" (${newLead.niche}) in ${searchLocation}!`,
-            ...prev.slice(0, 5)
-          ]);
-        }
-      } catch (e) {}
-    }, 12000);
-
-    return () => clearInterval(interval);
-  }, [isAutoHunting, selectedNiche, searchLocation, leadAgent.name]);
+  // Latest lead from the background auto-hunter, shown at the top of the log.
+  const logLines = lastAutoFound
+    ? [
+        `⚡ [Lead Agent ${leadAgent.name} • AUTO-HUNT] Added ${lastAutoFound.dataSource === 'openstreetmap' ? 'OpenStreetMap listing' : 'unverified AI suggestion'} "${lastAutoFound.companyName}" (${lastAutoFound.niche}) — ${lastAutoFound.location}`,
+        ...agentLiveLog,
+      ]
+    : agentLiveLog;
 
   const niches = ['All', 'E-commerce', 'SaaS', 'Real Estate', 'Dental & Healthcare', 'Local Services', 'Legal & Finance'];
 
@@ -76,22 +62,29 @@ export const LeadHunter: React.FC<LeadHunterProps> = ({
     const activeNiche = selectedNiche === 'All' ? 'Dental & Healthcare' : selectedNiche;
 
     setAgentLiveLog(prev => [
-      `🔎 [Lead Agent ${leadAgent.name}] Querying live business intelligence for ${activeNiche} in ${searchLocation}...`,
+      `🔎 [Lead Agent ${leadAgent.name}] Querying live business intelligence for ${activeNiche} ${regionLabel}...`,
       ...prev
     ]);
 
     try {
-      const newLeads = await scrapeLiveLeadsWithGemini(activeNiche, searchLocation);
-      setLeads((prev) => [...newLeads, ...prev]);
+      const found = await findLeads(activeNiche, searchLocation);
+      const added = await addLeads(found.filter(f => !getLeads().some(p => p.id === f.id)));
+      const fromOsm = found.length > 0 && found[0].dataSource === 'openstreetmap';
 
       setAgentLiveLog(prev => [
-        `✨ [Lead Agent ${leadAgent.name}] Successfully scraped & verified ${newLeads.length} live business leads in ${searchLocation}!`,
+        `✨ [Lead Agent ${leadAgent.name}] ${found.length === 0
+          ? `No businesses found for ${activeNiche} ${regionLabel}. Try another region or niche.`
+          : `Found ${found.length} ${fromOsm ? 'real OpenStreetMap listings' : 'UNVERIFIED AI suggestions'} ${regionLabel} (${added} new).`}`,
         ...prev.slice(0, 5)
       ]);
 
-      confetti({ particleCount: 70, spread: 60, origin: { y: 0.6 } });
+      if (found.length > 0) confetti({ particleCount: 70, spread: 60, origin: { y: 0.6 } });
     } catch (err) {
       console.warn('Scraper error:', err);
+      setAgentLiveLog(prev => [
+        `❌ [Lead Agent ${leadAgent.name}] Search failed: ${(err as Error)?.message || err}`,
+        ...prev.slice(0, 5)
+      ]);
     } finally {
       setIsScraping(false);
     }
@@ -100,12 +93,17 @@ export const LeadHunter: React.FC<LeadHunterProps> = ({
   const handleAddLeadToCRM = (lead: Lead) => {
     cartoonAudio.playPop();
     onAddToPipeline(lead);
-    setAddedLeadIds((prev) => ({ ...prev, [lead.id]: true }));
 
     setAgentLiveLog(prev => [
       `📋 [Lead Agent ${leadAgent.name}] Handed off prospect "${lead.companyName}" to Operations Agent (Angela) for CRM pipeline!`,
       ...prev.slice(0, 5)
     ]);
+  };
+
+  const handleDeleteLead = (lead: Lead) => {
+    if (!confirm(`Remove "${lead.companyName}" from the shared lead list? This also removes it from the CRM.`)) return;
+    cartoonAudio.playPop(300);
+    deleteLead(lead.id).catch((e) => alert(`Could not delete: ${e.message}`));
   };
 
   const filteredLeads = leads.filter((lead) => {
@@ -164,7 +162,7 @@ export const LeadHunter: React.FC<LeadHunterProps> = ({
             className="cartoon-button-primary px-6 py-3 text-xs sm:text-sm flex items-center gap-2.5 bg-amber-400 hover:bg-amber-300 text-slate-900 font-extrabold shadow-[4px_4px_0px_#0f172a] border-2 border-slate-900"
           >
             <Sparkles className={`w-4 h-4 ${isScraping ? 'animate-spin' : ''}`} />
-            <span>{isScraping ? `${leadAgent.name} is Scraping ${searchLocation}...` : `✨ Scrape Live Businesses in ${searchLocation}`}</span>
+            <span>{isScraping ? `${leadAgent.name} is searching ${regionLabel}...` : `✨ Find Businesses ${regionLabel}`}</span>
           </button>
 
           {/* AUTO-HUNTER TOGGLE BADGE */}
@@ -206,7 +204,7 @@ export const LeadHunter: React.FC<LeadHunterProps> = ({
           <span className="text-emerald-400 font-bold">● ONLINE • RUNNING SCRAPER PIPELINE</span>
         </div>
         <div className="bg-slate-950 p-2.5 rounded border border-slate-800 text-[11px] space-y-1 max-h-32 overflow-y-auto">
-          {agentLiveLog.map((logLine, idx) => (
+          {logLines.map((logLine, idx) => (
             <p key={idx} className="text-emerald-400 leading-snug">
               {logLine}
             </p>
@@ -241,15 +239,28 @@ export const LeadHunter: React.FC<LeadHunterProps> = ({
         {/* Search & Location Inputs */}
         <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
           {/* Location / City Input */}
-          <div className="flex items-center gap-2 bg-amber-50 p-2 rounded-xl border-2 border-slate-900 shadow-[2px_2px_0px_#0f172a] w-full sm:w-48">
+          <div
+            className="flex items-center gap-2 bg-amber-50 p-2 rounded-xl border-2 border-slate-900 shadow-[2px_2px_0px_#0f172a] w-full sm:w-64"
+            title="Leave empty to search worldwide, or type a city / country"
+          >
             <MapPin className="w-4 h-4 text-amber-700 shrink-0" />
             <input
               type="text"
               value={searchLocation}
               onChange={(e) => setSearchLocation(e.target.value)}
-              placeholder="City (e.g. Miami, FL)"
-              className="w-full text-xs font-bold text-slate-900 bg-transparent focus:outline-none"
+              placeholder="🌍 Worldwide (or type city / country)"
+              className="w-full text-xs font-bold text-slate-900 bg-transparent focus:outline-none placeholder:text-slate-500"
             />
+            {!isWorldwide(searchLocation) && (
+              <button
+                type="button"
+                onClick={() => setSearchLocation('')}
+                className="shrink-0 px-1.5 py-0.5 text-[10px] font-extrabold bg-sky-200 hover:bg-sky-300 rounded border border-slate-900"
+                title="Search worldwide"
+              >
+                🌍 Worldwide
+              </button>
+            )}
           </div>
 
           {/* Search Filter Input */}
@@ -267,10 +278,22 @@ export const LeadHunter: React.FC<LeadHunterProps> = ({
 
       </div>
 
+      {storeError && (
+        <div className="cartoon-card p-3 bg-rose-100 text-rose-900 text-xs font-bold">
+          ⚠ Could not reach the shared lead list: {storeError}. Is the app server running?
+        </div>
+      )}
+      {!loaded && <div className="text-sm font-bold text-slate-500">Loading the team's leads…</div>}
+      {loaded && leads.length === 0 && !storeError && (
+        <div className="cartoon-card p-6 bg-white text-center text-sm text-slate-600">
+          No leads yet. Click <strong>Find Businesses</strong> to search {regionLabel}.
+        </div>
+      )}
+
       {/* Leads Grid Display */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
         {filteredLeads.map((lead) => {
-          const isAdded = addedLeadIds[lead.id];
+          const isAdded = !!lead.inPipeline;
 
           return (
             <div
@@ -285,18 +308,32 @@ export const LeadHunter: React.FC<LeadHunterProps> = ({
                   </span>
                   <div className="flex items-center gap-1 font-mono text-xs font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded border border-slate-900">
                     <Flame className="w-3.5 h-3.5 text-amber-600 fill-amber-500" />
-                    <span>Score: {lead.leadScore}</span>
+                    <span>Score: {lead.leadScore > 0 ? lead.leadScore : 'n/a'}</span>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteLead(lead)}
+                    className="p-1 rounded border border-slate-900 bg-white hover:bg-rose-200 text-slate-600 hover:text-rose-700"
+                    title="Delete lead"
+                    aria-label={`Delete ${lead.companyName}`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
                 </div>
 
                 {/* Company & Contact Info */}
                 <div className="flex flex-wrap items-center gap-1 mb-2">
-                  <div className="text-[9px] font-mono font-bold text-amber-900 bg-amber-100 px-2 py-0.5 rounded border border-slate-900 inline-flex items-center gap-1 shadow-[1px_1px_0px_#0f172a]">
-                    <span>💼 Verified by Lead Agent {leadAgent.name}</span>
-                  </div>
-                  {lead.id.startsWith('live-lead-') && (
+                  {lead.dataSource === 'openstreetmap' ? (
                     <div className="text-[9px] font-mono font-bold text-slate-900 bg-emerald-400 px-2 py-0.5 rounded border border-slate-900 inline-flex items-center gap-1 shadow-[1px_1px_0px_#0f172a]">
-                      <span>⚡ Live Scraped via Gemini</span>
+                      <span>🗺️ Real listing · OpenStreetMap</span>
+                    </div>
+                  ) : lead.dataSource === 'ai-generated' ? (
+                    <div className="text-[9px] font-mono font-bold text-slate-900 bg-rose-300 px-2 py-0.5 rounded border border-slate-900 inline-flex items-center gap-1 shadow-[1px_1px_0px_#0f172a]">
+                      <span>⚠ AI suggestion · unverified, may not exist</span>
+                    </div>
+                  ) : (
+                    <div className="text-[9px] font-mono font-bold text-amber-900 bg-amber-100 px-2 py-0.5 rounded border border-slate-900 inline-flex items-center gap-1 shadow-[1px_1px_0px_#0f172a]">
+                      <span>🧪 Sample data · contacts are illustrative</span>
                     </div>
                   )}
                 </div>
@@ -319,9 +356,13 @@ export const LeadHunter: React.FC<LeadHunterProps> = ({
                   </div>
                   <div className="flex items-center justify-between text-slate-800">
                     <span className="flex items-center gap-1 text-slate-500"><ExternalLink className="w-3.5 h-3.5 text-purple-600" /> Website:</span>
-                    <a href={lead.website} target="_blank" rel="noreferrer" className="font-bold underline text-purple-700 truncate max-w-[150px]">
-                      {lead.website.replace('https://', '')}
-                    </a>
+                    {lead.website ? (
+                      <a href={lead.website} target="_blank" rel="noreferrer" className="font-bold underline text-purple-700 truncate max-w-[150px]">
+                        {lead.website.replace(/^https?:\/\//, '')}
+                      </a>
+                    ) : (
+                      <span className="font-bold text-slate-400">Not listed</span>
+                    )}
                   </div>
                 </div>
 
@@ -330,6 +371,7 @@ export const LeadHunter: React.FC<LeadHunterProps> = ({
                   <div className="flex items-center gap-1">
                     <span className="text-slate-500">Tech:</span>
                     <div className="flex gap-1">
+                      {lead.techStack.length === 0 && <span className="text-[9px] font-mono text-slate-400">unknown</span>}
                       {lead.techStack.slice(0, 2).map((t, idx) => (
                         <span key={idx} className="px-1.5 py-0.2 bg-slate-200 border border-slate-900 rounded text-[9px] font-mono">
                           {t}
